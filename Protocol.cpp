@@ -1,26 +1,30 @@
-#include "Protocol.h"
+//
+// Created by daan on 3-12-2025.
+//
 
-// --------- Global protocol state ---------
-int targetSpeed = 0;          // RPM
-bool shaking = false;
-bool oscillationMode = false;
-int shakeInterval = 1000;     // default: 1s direction interval
+#include "Protocol.hpp"
 
-// Buffer for accumulating serial input
-static String serialBuffer = "";
+void Protocol::update() {
+    readSerialCommand();
+}
 
 // Send response back over Serial1
-void sendResponse(const String &msg) {
+void Protocol::sendResponse(const String &msg) {
     Serial1.print(msg);
     Serial1.print("\r\n");
 }
 
 // Read characters from Serial1 and detect full commands
-void readSerialCommand() {
+void Protocol::readSerialCommand() {
     while (Serial1.available()) {
         char c = Serial1.read();
 
-        if (c == '\n' || c == '\r') {
+        // Ignore all control characters except CR/LF
+        if (c < 0x20 && c != '\r' && c != '\n') {
+            continue;
+        }
+
+        if (c == '\r' || c == '\n') {
             if (serialBuffer.length() > 0) {
                 processSerialCommand(serialBuffer);
                 serialBuffer = "";
@@ -31,207 +35,213 @@ void readSerialCommand() {
     }
 }
 
-void processSerialCommand(String command) {
-  command.trim();
-  command.toLowerCase();
+void Protocol::processSerialCommand(String command) {
+//  command.trim();
+//	command.toLowerCase();
 
-  // Remove carriage return if present
-  command.replace("\r", "");
-  command.replace("\n", "");
+    // Remove carriage return if present
+    command.replace("\r", "");
+    command.replace("\n", "");
 
-  // Initialization commands
-  if (command == "info" || command == "general information") {
-    sendResponse("Device: " + String(DEVICE_MODEL));
-    sendResponse("Version: " + String(FIRMWARE_VERSION));
-    sendResponse("Status: Ready");
-  }
-  else if (command == "getversion" || command == "v") {
-    sendResponse(FIRMWARE_VERSION);
-  }
-  else if (command == "getdescription") {
-    sendResponse(DEVICE_MODEL);
-  }
-  else if (command == "resetdevice" || command == "reset") {
-    sendResponse("ok");
-    delay(100);
-    // Perform soft reset
-    SetPWMSpeed(0);
-    targetSpeed = 0;
-    shakeState = 3;
-  }
-
-  // Shaking control commands
-  else if (command == "shakeon" || command == "son") {
-    if (targetSpeed > 0) {
-      oscillationMode = false;  // Standard mode: continuous rotation
-      SetPWMSpeed(targetSpeed);
-      sendResponse("ok");
-    } else {
-      sendResponse("e"); // error: target speed not set
+    // Initialization commands
+    if (command == "getDescription") {
+        sendResponse(DEVICE_MODEL);
     }
-  }
-  else if (command == "shakeoff" || command == "soff") {
-    targetSpeed = 0;
-    SetPWMSpeed(targetSpeed);
-    oscillationMode = false;
-    delay(100); // simulate stopping time
-    sendResponse("ok");
-  }
-  else if (command == "shakegohome" || command == "sgh") {
-    SetPWMSpeed(0);
-    shakeState = 3;
-    sendResponse("ok");
-  }
-  else if (command == "shakeemergencyoff" || command == "seoff" || command == "shakeoffnonzeropos" || command == "soffnzp") {
-    SetPWMSpeed(0);
-    targetSpeed = 0;
-    sendResponse("ok");
-  }
 
-  // Speed get/set commands
-  else if (command == "getshaketargetspeed" || command == "gsts") {
-    sendResponse(String(targetSpeed) + ".000000");
-  }
-  else if (command.startsWith("setshaketargetspeed") || command.startsWith("ssts")) {
-    if (shaking)
-    {
-      sendResponse("e");
+    else if (command == "getErrorList" || command == "gel") {
+        sendResponse("{22150; 32022}");
     }
-    else
-    {
-      String speedStr = command;
-      speedStr.replace("setshaketargetspeed", "");
-      speedStr.replace("ssts", "");
-      int speed = speedStr.toInt();
 
-      if (speed >= MIN_RPM && speed <= MAX_RPM) {
-        targetSpeed = speed;
+    else if (command == "getSerial") {
+        sendResponse("{'e1','e2'}");
+    }
+
+    else if (command == "getVersion") {
+        sendResponse(FIRMWARE_VERSION);
+    }
+
+    else if (command == "info") {
+        sendResponse("Device: " + String(DEVICE_MODEL));
+        sendResponse("Version: " + String(FIRMWARE_VERSION));
+        sendResponse("Status: Ready");
+    }
+
+    else if (command == "resetDevice" || command == "reset") {
         sendResponse("ok");
-      } else {
-        sendResponse("e");
-      }
+//        NVIC_SystemReset();// Reset the microcontroller
     }
-  }
-  else if (command == "getshakeactualspeed" || command == "gsas") {
-    sendResponse(String(actualSpeed) + ".000000");
-  }
-  else if (command == "getshakeminrpm" || command == "gsmin") {
-    sendResponse(String(MIN_RPM) + ".000000");
-  }
-  else if (command == "getshakemaxrpm" || command == "gsmax") {
-    sendResponse(String(MAX_RPM) + ".000000");
-  }
 
-  // State commands
-  else if (command == "getshakestate" || command == "gsst") {
-    sendResponse(String(shakeState));
-  }
-  else if (command == "getshakestateasstring" || command == "gsstas") {
-    if (shaking) {
-      sendResponse("RUN");
-    } else {
-      sendResponse("STOP");
+    else if (command == "version" || command == "v") {
+        sendResponse(FIRMWARE_VERSION);
     }
-  }
 
-  // Acceleration commands
-  else if (command == "getshakeacceleration" || command == "gsa") {
-    sendResponse(String(acceleration));
-  }
-  else if (command.startsWith("setshakeacceleration") || command.startsWith("ssa")) {
-    String accStr = command;
-    accStr.replace("setshakeacceleration", "");
-    accStr.replace("ssa", "");
-    int acc = accStr.toInt();
-
-    if (acc >= MIN_ACC && acc <= MAX_ACC) {
-      acceleration = acc;
-      sendResponse("ok");
-    } else {
-      sendResponse("e");
+        // Shaking control commands
+    else if (command == "shakeOn" || command == "son") {
+        if (motorControl->getTargetSpeed() > 0) {
+            motorControl->shakeOn();
+            sendResponse("ok");
+        }
+        else {
+            sendResponse("e");
+        }
     }
-  }
-  else if (command == "getshakeaccelerationmin" || command == "gsamin") {
-    sendResponse(String(MIN_ACC));
-  }
-  else if (command == "getshakeaccelerationmax" || command == "gsamax") {
-    sendResponse(String(MAX_ACC));
-  }
 
-  // ECO mode (simplified - just stops motor)
-  else if (command == "setecomode" || command == "sem") {
-    SetPWMSpeed(0);
-    shakeState = 90;
-    sendResponse("ok");
-  }
-  else if (command == "leaveecomode" || command == "lem") {
-    shakeState = 3;
-    sendResponse("ok");
-  }
-
-  // Custom shake interval commands (extension to protocol)
-  else if (command == "getshakeinterval") {
-    sendResponse(String(shakeInterval));
-  }
-  else if (command.startsWith("setshakeinterval")) {
-    String intervalStr = command;
-    intervalStr.replace("setshakeinterval", "");
-    int interval = intervalStr.toInt();
-
-    if (interval >= MIN_SHAKE_INTERVAL && interval <= MAX_SHAKE_INTERVAL) {
-      shakeInterval = interval;
-      sendResponse("ok");
-    } else {
-      sendResponse("e");
+    else if (command == "shakeOff" || command == "soff") {
+        motorControl->shakeOff();
+        sendResponse("ok");
     }
-  }
-  else if (command == "getshakemode") {
-    if (oscillationMode) {
-      sendResponse("OSCILLATION");
-    } else {
-      sendResponse("CONTINUOUS");
+    else if (command == "shakeGoHome" || command == "sgh") {
+        motorControl->goHome();
+        sendResponse("ok");
     }
-  }
-
-  // Oscillation mode control commands
-  else if (command == "oscillationon" || command == "oscon") {
-    if (targetSpeed > 0) {
-      oscillationMode = true;
-      shakeInterval = calculateShakeIntervalFromRPM(targetSpeed);
-      SetPWMSpeed(targetSpeed);
-      sendResponse("ok");
-    } else {
-      sendResponse("e"); // error: target speed not set
+    else if (command == "shakeEmergencyOff" || command == "seoff" || command == "shakeoffnonzeropos" || command == "soffnzp") {
+        motorControl->stopImmediate();
+        sendResponse("ok");
     }
-  }
-  else if (command == "oscillationoff" || command == "oscoff") {
-    oscillationMode = false;
-    targetSpeed = 0;
-    SetPWMSpeed(targetSpeed);
-    digitalWrite(DIR_Pin, false); // Reset to default direction
-    sendResponse("ok");
-  }
-  else if (command.startsWith("oscillationonwithinterval") || command.startsWith("osconwi")) {
-    String intervalStr = command;
-    intervalStr.replace("oscillationonwithinterval", "");
-    intervalStr.replace("osconwi", "");
-    int interval = intervalStr.toInt();
 
-    if (targetSpeed > 0 && interval >= MIN_SHAKE_INTERVAL && interval <= MAX_SHAKE_INTERVAL) {
-      oscillationMode = true;
-      shakeInterval = interval;
-      SetPWMSpeed(targetSpeed);
-      sendResponse("ok");
-    } else {
-      sendResponse("e");
+        // Speed get/set commands
+    else if (command == "getShakeTargetSpeed" || command == "gsts") {
+        sendResponse(String(motorControl->getTargetSpeed()) + ".000000");
     }
-  }
-  else if (command == "getoscillationstate") {
-    sendResponse(oscillationMode ? "1" : "0");
-  }
 
-  // Unknown command
-  else {
-    sendResponse("u"); // unknown command
-  }
+    else if (command.startsWith("setShakeTargetSpeed") || command.startsWith("ssts")) {
+        String speedStr = command;
+        speedStr.replace("setShakeTargetSpeed", "");
+        speedStr.replace("ssts", "");
+        int speed = speedStr.toInt();
+
+        if (speed >= motorControl->getSpeedMin() && speed <= motorControl->getSpeedMax()) {
+            motorControl->setTargetSpeed(speed);
+            sendResponse("ok");
+        } else {
+            sendResponse("e");
+        }
+    }
+
+    else if (command == "getShakeActualSpeed" || command == "gsas") {
+        sendResponse(String(motorControl->getActualSpeed()) + ".000000");
+    }
+
+    else if (command == "getShakeMinRpm" || command == "gsmin") {
+        sendResponse(String(motorControl->getSpeedMin()) + ".000000");
+    }
+
+    else if (command == "getShakeMaxRpm" || command == "gsmax") {
+        sendResponse(String(motorControl->getSpeedMax()) + ".000000");
+    }
+
+        // State commands
+    else if (command == "getShakeState" || command == "gsst") {
+        sendResponse(String(motorControl->getShakeState()));
+    }
+
+    else if (command == "getShakeStateAsString" || command == "gsstas") {
+        // todo: implement string representation of shake state
+        sendResponse("STOP");
+    }
+
+        // Acceleration commands
+    else if (command == "getShakeAcceleration" || command == "gsa") {
+        sendResponse(String(motorControl->getAcceleration()));
+    }
+
+    else if (command.startsWith("setShakeAcceleration") || command.startsWith("ssa")) {
+        String accStr = command;
+        accStr.replace("getShakeAcceleration", "");
+        accStr.replace("ssa", "");
+        int acc = accStr.toInt();
+
+        if (acc >= motorControl->getAccelerationMin() && acc <= motorControl->getAccelerationMax()) {
+            motorControl->setAcceleration(acc);
+            sendResponse("ok");
+        } else {
+            sendResponse("e");
+        }
+    }
+
+    else if (command == "getShakeAccelerationMin" || command == "gsamin") {
+        sendResponse(String(motorControl->getAccelerationMin()));
+    }
+
+    else if (command == "getShakeAccelerationMax" || command == "gsamax") {
+        sendResponse(String(motorControl->getAccelerationMax()));
+    }
+
+        // ECO mode (simplified - just stops motor)
+    else if (command == "setEcoMode" || command == "sem") {
+        motorControl->stopSmooth();
+        motorControl->disableMotorPower();
+        sendResponse("ok");
+    }
+
+    else if (command == "leaveEcoMode" || command == "lem") {
+        motorControl->enableMotorPower();
+        sendResponse("ok");
+    }
+
+        // Custom shake interval commands (extension to Protocol)
+//    else if (command == "getshakeinterval") {
+//        sendResponse(String(shakeInterval));
+//    }
+//    else if (command.startsWith("setshakeinterval")) {
+//        String intervalStr = command;
+//        intervalStr.replace("setshakeinterval", "");
+//        int interval = intervalStr.toInt();
+//
+//        if (interval >= MIN_SHAKE_INTERVAL && interval <= MAX_SHAKE_INTERVAL) {
+//            shakeInterval = interval;
+//            sendResponse("ok");
+//        } else {
+//            sendResponse("e");
+//        }
+//    }
+//    else if (command == "getshakemode") {
+//        if (oscillationMode) {
+//            sendResponse("OSCILLATION");
+//        } else {
+//            sendResponse("CONTINUOUS");
+//        }
+//    }
+
+        // Oscillation mode control commands
+//    else if (command == "oscillationon" || command == "oscon") {
+//        if (targetSpeed > 0) {
+//            oscillationMode = true;
+//            shakeInterval = calculateShakeIntervalFromRPM(targetSpeed);
+//            SetPWMSpeed(targetSpeed);
+//            sendResponse("ok");
+//        } else {
+//            sendResponse("e"); // error: target speed not set
+//        }
+//    }
+//    else if (command == "oscillationoff" || command == "oscoff") {
+//        oscillationMode = false;
+//        targetSpeed = 0;
+//        SetPWMSpeed(targetSpeed);
+//        digitalWrite(DIR_Pin, false); // Reset to default direction
+//        sendResponse("ok");
+//    }
+//    else if (command.startsWith("oscillationonwithinterval") || command.startsWith("osconwi")) {
+//        String intervalStr = command;
+//        intervalStr.replace("oscillationonwithinterval", "");
+//        intervalStr.replace("osconwi", "");
+//        int interval = intervalStr.toInt();
+//
+//        if (targetSpeed > 0 && interval >= MIN_SHAKE_INTERVAL && interval <= MAX_SHAKE_INTERVAL) {
+//            oscillationMode = true;
+//            shakeInterval = interval;
+//            SetPWMSpeed(targetSpeed);
+//            sendResponse("ok");
+//        } else {
+//            sendResponse("e");
+//        }
+//    }
+//    else if (command == "getoscillationstate") {
+//        sendResponse(oscillationMode ? "1" : "0");
+//    }
+
+        // Unknown command
+    else {
+        sendResponse("unknown"); // unknown command
+    }
 }
