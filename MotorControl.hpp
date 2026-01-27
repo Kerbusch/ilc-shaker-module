@@ -8,6 +8,11 @@
 #include <Arduino.h>
 #include "Config.hpp"
 
+extern volatile bool stepperRunning;
+extern volatile uint32_t currentStepFreq;
+extern volatile bool stepState;
+extern const int STEP_Pin;
+
 class MotorControl {
     // Shaking state
     enum ShakeState {
@@ -21,6 +26,8 @@ class MotorControl {
         DECELERATING_TO_STOP,
         DECELERATING_TO_STOP_AT_HOME,
         STOPPED_AND_NOT_LOCKED,
+        DECELERATING_TO_HOME,
+        HOMING_CRAWL,
         ECO_MODE = 90,
         BOOT_PROCESS_RUNNING = 99
     }

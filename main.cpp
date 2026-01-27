@@ -1,117 +1,110 @@
 #include <Arduino.h>
 #include <Wire.h>
-#include "wiring_private.h"
 
 #include "Config.hpp"
 #include "MotorControl.hpp"
 #include "Protocol.hpp"
 
+// Define timer/stepper globals (one definition only)
+volatile bool stepState = false;          // toggled by ISR
+volatile bool stepperRunning = false;     // whether timer is running
+volatile uint32_t currentStepFreq = 0;    // steps per second
+
 MotorControl motorControl;
 Protocol protocol(&motorControl);
 
-// heartbeat led
+// Heartbeat LED
 unsigned long lastBlinkMs = 0;
+const uint32_t BLINK_INTERVAL_MS = 500;
 bool ledState = false;
 
-void setupTCC0ForStep() {
-    // Enable TCC0 clock
-    GCLK->CLKCTRL.reg =
-            GCLK_CLKCTRL_CLKEN |
-            GCLK_CLKCTRL_GEN_GCLK0 |
-            GCLK_CLKCTRL_ID_TCC0_TCC1;
-    while (GCLK->STATUS.bit.SYNCBUSY);
-
-    // Route TCC0 waveform to STEP pin
-    pinPeripheral(STEP_PIN, PIO_TIMER_ALT);
-
-    // Disable TCC0
-    TCC0->CTRLA.bit.ENABLE = 0;
-    while (TCC0->SYNCBUSY.bit.ENABLE);
-
-    // Normal PWM mode
-    TCC0->WAVE.reg = TCC_WAVE_WAVEGEN_NPWM;
-    while (TCC0->SYNCBUSY.bit.WAVE);
-
-    // Prescaler: DIV1 (48 MHz)
-    TCC0->CTRLA.reg =
-            TCC_CTRLA_PRESCALER_DIV1 |
-            TCC_CTRLA_PRESCSYNC_PRESC;
-
-    // Initial period (~1 kHz)
-    TCC0->PER.reg = 48000;
-    while (TCC0->SYNCBUSY.bit.PER);
-
-    // 50% duty on CC[2] (pin 6)
-    TCC0->CC[2].reg = TCC0->PER.reg / 2;
-    while (TCC0->SYNCBUSY.bit.CC2);
-}
-
-
-void startStepGenerator() {
-    TCC0->CTRLA.bit.ENABLE = 1;
-    while (TCC0->SYNCBUSY.bit.ENABLE);
-}
-
-void stopStepGenerator() {
-    TCC0->CTRLA.bit.ENABLE = 0;
-    while (TCC0->SYNCBUSY.bit.ENABLE);
-}
-
-void setStepFrequency(float stepsPerSecond) {
-    if (stepsPerSecond <= 0) {
-        stopStepGenerator();
-        return;
-    }
-
-    uint32_t period = 48000000UL / stepsPerSecond;
-
-    // Safety clamp
-    if (period < 100) period = 100;
-    if (period > 0xFFFFFF) period = 0xFFFFFF;
-
-    TCC0->PER.reg = period;
-    while (TCC0->SYNCBUSY.bit.PER);
-
-    TCC0->CC[2].reg = period / 2;
-    while (TCC0->SYNCBUSY.bit.CC2);
-}
-
 void setup() {
-    delay(500);   // important on SAMD
+    // Small startup delays are important on SAMD
+    delay(500);
 
+    // Heartbeat LED pin (board example used 12)
     pinMode(12, OUTPUT);
     digitalWrite(12, LOW);
     delay(100);
 
+    // I2C
     Wire.begin();
     delay(100);
 
+    // Serial for protocol (Serial1 on Feather M0)
     Serial1.begin(9600);
-    delay(100);              // REQUIRED
+    delay(100);              // REQUIRED for stable Serial on SAMD
     Serial1.print("\r\n");   // optional wake-up
 
-
+    // Motor pins (from Config.hpp)
     pinMode(DIR_PIN, OUTPUT);
     pinMode(STEP_PIN, OUTPUT);
     pinMode(ENABLE_PIN, OUTPUT);
+
+    // Typical A4988: ENABLE is active-low; set to LOW to enable driver.
     digitalWrite(ENABLE_PIN, LOW);
+
+    // Ensure STEP starts low
+    digitalWrite(STEP_PIN, LOW);
 
     delay(500);
 
-    setupTCC0ForStep();
-    stopStepGenerator();
+//    digitalWrite(ENABLE_PIN, LOW); // enable driver (adjust for active-low)
+//    digitalWrite(STEP_PIN, LOW);
+//    startStepTimer(200); // 200 steps/sec test
+//
+//    // --- TEMP DIAGNOSTIC CODE (remove when done) ---
+//
+//    Serial1.println("DIAG: STEP_PIN check");
+//
+//    // 1) Verify STEP pin by direct manual toggle (visible)
+//    pinMode(STEP_PIN, OUTPUT);
+//    digitalWrite(STEP_PIN, LOW);
+//    delay(200);
+//    Serial1.println("DIAG: manual toggle HIGH");
+//    digitalWrite(STEP_PIN, HIGH);   // Should be visible as HIGH on a multimeter / LED (with resistor)
+//    delay(200);
+//    Serial1.println("DIAG: manual toggle LOW");
+//    digitalWrite(STEP_PIN, LOW);
+//    delay(200);
+//
+//    // 2) Print g_APinDescription details for the STEP pin to confirm mapping
+//    if (STEP_PIN < PINS_COUNT) {
+//        Serial1.print("DIAG: g_APinDescription pin = ");
+//        Serial1.print(g_APinDescription[STEP_PIN].ulPin);
+//        Serial1.print(" port = ");
+//        Serial1.println(g_APinDescription[STEP_PIN].ulPort);
+//    } else {
+//        Serial1.println("DIAG: STEP_PIN >= PINS_COUNT (invalid pin)");
+//    }
+//
+//    // 3) Try starting the stepper timer at a very low frequency (5 Hz) so you can see it blink
+//    // This tests the timer + ISR toggle path (OUTTGL toggles pin in ISR)
+//    Serial1.println("DIAG: startStepTimer(5)");
+//    startStepTimer(5);   // 5 steps/sec -> visible blinks
+//
+//    // Wait a few seconds to observe pulses (or measure with meter/oscilloscope)
+//    delay(5000);
+//
+//    // Stop timer and report
+//    stopStepTimer();
+//    Serial1.println("DIAG: stopStepTimer()");
+//    // --- END TEMP DIAGNOSTIC CODE ---
 }
 
-
 void loop() {
-    static uint32_t loopCounter = 0;
-
-    loopCounter++;
-    if (loopCounter >= 50000) {   // purely CPU-based
-        loopCounter = 0;
-        digitalWrite(12, !digitalRead(12));
+    // Heartbeat (non-blocking)
+    unsigned long now = millis();
+    if (now - lastBlinkMs >= BLINK_INTERVAL_MS) {
+        lastBlinkMs = now;
+        ledState = !ledState;
+        digitalWrite(12, ledState ? HIGH : LOW);
     }
 
+    // Update high-level modules
     motorControl.update();
     protocol.update();
+
+    // Help the scheduler / yield on SAMD
+    yield();
 }

@@ -75,13 +75,34 @@ void Protocol::processSerialCommand(String command) {
         sendResponse(FIRMWARE_VERSION);
     }
 
-        // Shaking control commands
-    else if (command == "shakeOn" || command == "son") {
+    // Shaking control commands
+    else if (command.startsWith("shakeOn") || command.startsWith("son")) {
+        // Accept optional numeric parameter: "shakeOn120" or "shakeOn 120"
+        String param = command;
+        param.replace("shakeOn", "");
+        param.replace("son", "");
+        param.trim();
+
+        // If a speed parameter was provided, set it (validate range)
+        if (param.length() > 0) {
+            int newSpeed = param.toInt();
+            if (newSpeed >= motorControl->getSpeedMin() && newSpeed <= motorControl->getSpeedMax()) {
+                motorControl->setTargetSpeed(newSpeed);
+                sendResponse("ok:set");
+            } else {
+                sendResponse("e:badparam");
+                return;
+            }
+        }
+
+        // Now start shaking if target speed is set
         if (motorControl->getTargetSpeed() > 0) {
+            Serial1.print("[Protocol] shakeOn: target=");
+            Serial1.println(motorControl->getTargetSpeed());
             motorControl->shakeOn();
             sendResponse("ok");
-        }
-        else {
+        } else {
+            Serial1.println("[Protocol] shakeOn refused: targetSpeed==0");
             sendResponse("e");
         }
     }

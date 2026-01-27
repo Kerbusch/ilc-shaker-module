@@ -19,11 +19,11 @@
 
 #define STEPS_PER_REV 1600 // 200 * 8  // 200 steps/rev motor with 1.8° step angle and 8x microstepping
 
-#define CRAWL_RPM 5
+#define CRAWL_RPM 1
 
 // Homing
 #define HOME_ANGLE 0 // Home position angle in range 0 - 4095
-#define ANGLE_TOLERANCE 3
+#define ANGLE_TOLERANCE 100 // Tolerance for homing in angle units (0-4095)
 
 // Timer configuration
 #define TIMER_CLOCK (48000000UL / 1024)
